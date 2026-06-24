@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>HLD — High-Concurrency Distributed Trading System</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'Segoe UI', Arial, sans-serif; background: #0d1117; color: #e6edf3; }
+
+  .page { width: 1400px; margin: 0 auto; padding: 40px 20px; }
+
+  h1 { text-align: center; font-size: 22px; color: #58a6ff; letter-spacing: 2px; text-transform: uppercase; margin-bottom: 6px; }
+  .subtitle { text-align: center; font-size: 13px; color: #8b949e; margin-bottom: 40px; letter-spacing: 1px; }
+
+  .layer-label {
+    font-size: 11px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase;
+    color: #8b949e; margin-bottom: 10px; padding-left: 8px;
+    border-left: 3px solid #30363d;
+  }
+
+  .layer { margin-bottom: 16px; }
+
+  .row { display: flex; gap: 12px; align-items: stretch; justify-content: center; margin-bottom: 8px; }
+
+  .box {
+    border-radius: 8px; padding: 12px 16px; min-width: 140px; text-align: center;
+    border: 1px solid; position: relative; cursor: default;
+    transition: transform 0.15s, box-shadow 0.15s;
+  }
+  .box:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0,0,0,0.5); }
+
+  .box .name { font-size: 13px; font-weight: 700; margin-bottom: 4px; }
+  .box .tech { font-size: 10px; opacity: 0.75; margin-bottom: 3px; }
+  .box .port { font-size: 10px; opacity: 0.55; }
+
+  /* Color themes */
+  .client    { background: #1c2b3a; border-color: #58a6ff; color: #58a6ff; }
+  .gateway   { background: #1f2937; border-color: #f59e0b; color: #fbbf24; }
+  .eureka    { background: #1a2030; border-color: #6366f1; color: #a5b4fc; }
+  .service   { background: #1a2420; border-color: #34d399; color: #6ee7b7; }
+  .python    { background: #1e2033; border-color: #818cf8; color: #a5b4fc; }
+  .kafka     { background: #2a1f0e; border-color: #f97316; color: #fb923c; }
+  .redis     { background: #1f1a1a; border-color: #ef4444; color: #fca5a5; }
+  .postgres  { background: #0f1f2e; border-color: #0ea5e9; color: #7dd3fc; }
+  .obs       { background: #1a1f1a; border-color: #84cc16; color: #bef264; }
+  .infra     { background: #1e1a2e; border-color: #c084fc; color: #e9d5ff; }
+
+  /* Arrow connector */
+  .arrows { display: flex; justify-content: center; align-items: center; gap: 60px; margin: 4px 0; }
+  .arrow-down { display: flex; flex-direction: column; align-items: center; }
+  .arrow-down .line { width: 2px; height: 20px; background: #30363d; }
+  .arrow-down .head { width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 7px solid #30363d; }
+  .arrow-label { font-size: 9px; color: #8b949e; margin-top: 2px; letter-spacing: 0.5px; }
+
+  .connector-row { display: flex; justify-content: center; gap: 12px; align-items: center; margin: 2px 0; }
+  .v-arrow { display: flex; flex-direction: column; align-items: center; width: 2px; }
+
+  /* Kafka bus */
+  .kafka-bus {
+    background: linear-gradient(90deg, #2a1f0e, #3d2a0d, #2a1f0e);
+    border: 1.5px solid #f97316;
+    border-radius: 10px;
+    padding: 14px 30px;
+    display: flex; align-items: center; justify-content: space-between;
+    margin: 8px auto; width: 95%;
+    position: relative;
+  }
+  .kafka-bus .bus-title {
+    font-size: 13px; font-weight: 700; color: #fb923c;
+    text-transform: uppercase; letter-spacing: 1px;
+  }
+  .topic-pill {
+    background: rgba(249,115,22,0.15); border: 1px solid #f97316;
+    border-radius: 20px; padding: 3px 10px;
+    font-size: 10px; color: #fb923c;
+    white-space: nowrap;
+  }
+  .topics { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; justify-content: center; padding: 0 20px; }
+
+  .legend { display: flex; flex-wrap: wrap; gap: 16px; justify-content: center; margin-top: 30px; }
+  .legend-item { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #8b949e; }
+  .legend-dot { width: 10px; height: 10px; border-radius: 2px; }
+
+  .saga-box {
+    border: 1.5px dashed #fbbf24;
+    border-radius: 10px;
+    padding: 8px 16px;
+    margin: 0 auto 8px;
+    width: 95%;
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    justify-content: center;
+  }
+  .saga-label { font-size: 11px; color: #fbbf24; font-weight: 700; letter-spacing: 1px; white-space: nowrap; }
+  .saga-step { font-size: 11px; color: #8b949e; display: flex; align-items: center; gap: 6px; }
+  .saga-arrow { color: #f59e0b; font-size: 14px; }
+  .saga-step .rollback { color: #ef4444; font-size: 10px; }
+
+  .section-divider {
+    text-align: center; font-size: 10px; color: #30363d; letter-spacing: 3px;
+    margin: 16px 0 8px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .section-divider::before, .section-divider::after {
+    content: ''; flex: 1; height: 1px; background: #21262d;
+  }
+
+  .infra-row { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+
+  @media print {
+    body { background: white; color: black; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>High-Concurrency Distributed Trading &amp; Transaction System</h1>
+  <p class="subtitle">HLD — Java Spring Boot · Kafka · Redis · PostgreSQL · Python FastAPI · K8s</p>
+
+  <!-- CLIENT -->
+  <div class="layer">
+    <div class="layer-label">Client Layer</div>
+    <div class="row">
+      <div class="box client" style="min-width:180px">
+        <div class="name">Web / Mobile Client</div>
+        <div class="tech">REST / HTTPS</div>
+        <div class="port">10,000+ concurrent users</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="arrows"><div class="arrow-down"><div class="line"></div><div class="head"></div><div class="arrow-label">HTTPS</div></div></div>
+
+  <!-- GATEWAY -->
+  <div class="layer">
+    <div class="layer-label">API Gateway Layer</div>
+    <div class="row">
+      <div class="box gateway" style="min-width:400px">
+        <div class="name">🔐 API Gateway</div>
+        <div class="tech">Spring Cloud Gateway</div>
+        <div class="port">JWT Auth · RBAC · Rate Limiting · Routing → :8080</div>
+      </div>
+      <div class="box eureka" style="min-width:200px">
+        <div class="name">📡 Eureka Server</div>
+        <div class="tech">Netflix Eureka</div>
+        <div class="port">Service Discovery → :8761</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="arrows"><div class="arrow-down"><div class="line"></div><div class="head"></div><div class="arrow-label">Internal REST</div></div></div>
+
+  <!-- CORE SERVICES -->
+  <div class="layer">
+    <div class="layer-label">Core Microservices — Java Spring Boot</div>
+    <div class="row">
+      <div class="box service">
+        <div class="name">👤 User Service</div>
+        <div class="tech">Spring Boot + PostgreSQL</div>
+        <div class="port">Auth · JWT · OTP · :8081</div>
+      </div>
+      <div class="box service">
+        <div class="name">📦 Order Service</div>
+        <div class="tech">Spring Boot + PostgreSQL</div>
+        <div class="port">Saga Orchestrator · :8082</div>
+      </div>
+      <div class="box service">
+        <div class="name">🏪 Inventory Service</div>
+        <div class="tech">Spring Boot + Redis</div>
+        <div class="port">Distributed Lock · :8083</div>
+      </div>
+      <div class="box service">
+        <div class="name">💳 Payment Service</div>
+        <div class="tech">Spring Boot + PostgreSQL</div>
+        <div class="port">Idempotency · OTP · :8084</div>
+      </div>
+      <div class="box service">
+        <div class="name">🔔 Notification Svc</div>
+        <div class="tech">Spring Boot</div>
+        <div class="port">Email · OTP · :8086</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SAGA FLOW -->
+  <div class="saga-box">
+    <span class="saga-label">⚡ SAGA FLOW</span>
+    <div class="saga-step">Order Created <span class="saga-arrow">→</span></div>
+    <div class="saga-step">Fraud Check <span class="saga-arrow">→</span></div>
+    <div class="saga-step">OTP Verify <span class="saga-arrow">→</span></div>
+    <div class="saga-step">Payment <span class="saga-arrow">→</span></div>
+    <div class="saga-step">Inventory Lock <span class="saga-arrow">→</span></div>
+    <div class="saga-step">✅ Confirmed</div>
+    <div style="margin-left:20px; border-left: 1px solid #444; padding-left:20px">
+      <div style="font-size:10px; color:#ef4444; font-weight:700">↩ COMPENSATE</div>
+      <div style="font-size:10px; color:#8b949e;">Refund → Restore Stock → Cancel Order</div>
+    </div>
+  </div>
+
+  <!-- KAFKA BUS -->
+  <div class="layer">
+    <div class="layer-label">Event Bus</div>
+    <div class="kafka-bus">
+      <div class="bus-title">⚡ Apache Kafka</div>
+      <div class="topics">
+        <span class="topic-pill">order.created</span>
+        <span class="topic-pill">payment.completed</span>
+        <span class="topic-pill">payment.failed</span>
+        <span class="topic-pill">fraud.check.request</span>
+        <span class="topic-pill">fraud.check.response</span>
+        <span class="topic-pill">inventory.reserved</span>
+        <span class="topic-pill">inventory.failed</span>
+        <span class="topic-pill">notification.otp</span>
+      </div>
+      <div style="font-size:10px; color:#f97316; text-align:right; white-space:nowrap">
+        Partitioned<br>DLQ enabled<br>Replay capable
+      </div>
+    </div>
+  </div>
+
+  <div class="arrows"><div class="arrow-down"><div class="line"></div><div class="head"></div><div class="arrow-label">Kafka Consumer</div></div></div>
+
+  <!-- AI/ML SERVICE -->
+  <div class="layer">
+    <div class="layer-label">AI / ML Layer — Python</div>
+    <div class="row">
+      <div class="box python" style="min-width:360px">
+        <div class="name">🤖 Fraud Detection Service</div>
+        <div class="tech">Python 3.11 · FastAPI · scikit-learn</div>
+        <div class="port">Isolation Forest · Real-time Risk Scoring · :8085</div>
+      </div>
+    </div>
+    <div style="text-align:center; font-size:11px; color:#8b949e; margin-top:6px;">
+      Features: txn amount · time of day · request frequency · IP deviation
+      &nbsp;|&nbsp; Output: risk_score (0–1) · decision: ALLOW / BLOCK
+    </div>
+  </div>
+
+  <div class="section-divider">DATA & INFRASTRUCTURE</div>
+
+  <!-- DATA LAYER -->
+  <div class="layer">
+    <div class="layer-label">Data Layer</div>
+    <div class="row">
+      <div class="box postgres" style="min-width:200px">
+        <div class="name">🐘 PostgreSQL</div>
+        <div class="tech">Users · Orders · Payments</div>
+        <div class="port">Transactional Data · :5432</div>
+      </div>
+      <div class="box redis" style="min-width:220px">
+        <div class="name">⚡ Redis + Redisson</div>
+        <div class="tech">Distributed Locking</div>
+        <div class="port">Lock · Cache · Rate Limit · :6379</div>
+      </div>
+    </div>
+    <div style="text-align:center; font-size:10px; color:#8b949e; margin-top:6px;">
+      Redisson: TTL-based lock + Watchdog heartbeat → deadlock-safe under 10k+ concurrent requests
+    </div>
+  </div>
+
+  <!-- OBSERVABILITY -->
+  <div class="layer">
+    <div class="layer-label">Observability</div>
+    <div class="row">
+      <div class="box obs">
+        <div class="name">📊 Prometheus</div>
+        <div class="tech">Metrics Scraping</div>
+        <div class="port">:9090</div>
+      </div>
+      <div class="box obs">
+        <div class="name">📈 Grafana</div>
+        <div class="tech">Dashboards</div>
+        <div class="port">P99 · Kafka Lag · Lock Wait · :3000</div>
+      </div>
+      <div class="box obs">
+        <div class="name">🔥 k6 Load Test</div>
+        <div class="tech">10k req/s simulation</div>
+        <div class="port">Throughput · Error Rate</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- INFRA -->
+  <div class="layer">
+    <div class="layer-label">Infrastructure</div>
+    <div class="infra-row">
+      <div class="box infra">
+        <div class="name">🐳 Docker Compose</div>
+        <div class="tech">Local Dev</div>
+        <div class="port">One-command startup</div>
+      </div>
+      <div class="box infra">
+        <div class="name">☸️ Kubernetes</div>
+        <div class="tech">Production Orchestration</div>
+        <div class="port">HPA · min 2 / max 10 pods</div>
+      </div>
+      <div class="box infra">
+        <div class="name">🔀 GitHub Actions</div>
+        <div class="tech">CI/CD Pipeline</div>
+        <div class="port">Build · Test · Deploy</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- LEGEND -->
+  <div class="legend">
+    <div class="legend-item"><div class="legend-dot" style="background:#34d399"></div>Java Microservice</div>
+    <div class="legend-item"><div class="legend-dot" style="background:#818cf8"></div>Python ML Service</div>
+    <div class="legend-item"><div class="legend-dot" style="background:#f97316"></div>Kafka Event Bus</div>
+    <div class="legend-item"><div class="legend-dot" style="background:#ef4444"></div>Redis / Lock</div>
+    <div class="legend-item"><div class="legend-dot" style="background:#0ea5e9"></div>PostgreSQL</div>
+    <div class="legend-item"><div class="legend-dot" style="background:#fbbf24"></div>API Gateway</div>
+    <div class="legend-item"><div class="legend-dot" style="background:#84cc16"></div>Observability</div>
+    <div class="legend-item"><div class="legend-dot" style="background:#c084fc"></div>Infrastructure</div>
+  </div>
+
+  <div style="text-align:center; margin-top:24px; font-size:11px; color:#30363d;">
+    High-Concurrency Distributed Trading System · HLD v1.0 · Java + Kafka + Redis + Python · Target: 20 LPA+
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,1355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Google Maps — Request Flow Deep Dive</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Inter:wght@300;400;500;600;700&display=swap');
+
+:root {
+  --bg: #0a0e14;
+  --surface: #131920;
+  --surface2: #1a2230;
+  --border: #1e2d3d;
+  --accent-blue: #4fc3f7;
+  --accent-green: #69f0ae;
+  --accent-orange: #ffb74d;
+  --accent-purple: #ce93d8;
+  --accent-red: #ef5350;
+  --accent-yellow: #fff176;
+  --accent-teal: #4dd0e1;
+  --text-primary: #e8f0fe;
+  --text-secondary: #7a8fa6;
+  --text-muted: #3d5066;
+  --step-active: #4fc3f7;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  background: var(--bg);
+  color: var(--text-primary);
+  font-family: 'Inter', sans-serif;
+  min-height: 100vh;
+}
+
+/* ── HEADER ── */
+.header {
+  padding: 36px 48px 28px;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(180deg, #0d1520 0%, #0a0e14 100%);
+}
+.badge {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: var(--accent-green);
+  letter-spacing: 0.15em;
+  border: 1px solid #69f0ae30;
+  background: #69f0ae08;
+  padding: 3px 10px;
+  border-radius: 20px;
+  display: inline-block;
+  margin-bottom: 14px;
+}
+h1 {
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  margin-bottom: 6px;
+}
+.header-sub { color: var(--text-secondary); font-size: 13px; }
+.header-sub span { color: var(--accent-blue); }
+
+/* ── LAYOUT ── */
+.main {
+  display: grid;
+  grid-template-columns: 280px 1fr;
+  min-height: calc(100vh - 120px);
+}
+
+/* ── SIDEBAR (step list) ── */
+.sidebar {
+  border-right: 1px solid var(--border);
+  padding: 28px 0;
+  background: #0d1520;
+  position: sticky;
+  top: 0;
+  height: calc(100vh - 120px);
+  overflow-y: auto;
+}
+
+.sidebar-title {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  color: var(--text-muted);
+  letter-spacing: 0.15em;
+  padding: 0 24px 16px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 12px;
+}
+
+.step-btn {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 24px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.15s;
+  border-left: 2px solid transparent;
+}
+.step-btn:hover { background: #1a2230; }
+.step-btn.active {
+  background: #0d1a2e;
+  border-left-color: var(--step-active);
+}
+
+.step-num {
+  width: 26px; height: 26px;
+  border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  transition: all 0.2s;
+}
+.step-btn.active .step-num {
+  background: var(--step-active);
+  color: #0a0e14;
+  border-color: var(--step-active);
+}
+.step-btn.done .step-num {
+  background: #69f0ae20;
+  color: var(--accent-green);
+  border-color: #69f0ae40;
+}
+
+.step-label {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+  transition: color 0.2s;
+}
+.step-btn.active .step-label { color: var(--text-primary); font-weight: 500; }
+
+.step-tag {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  padding: 1px 6px;
+  border-radius: 10px;
+  margin-top: 3px;
+  display: inline-block;
+}
+
+/* ── CONTENT ── */
+.content {
+  padding: 36px 48px;
+  overflow-y: auto;
+}
+
+.step-panel { display: none; }
+.step-panel.active { display: block; }
+
+/* Step header */
+.step-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 28px;
+}
+.step-number-big {
+  width: 48px; height: 48px;
+  border-radius: 12px;
+  display: flex; align-items: center; justify-content: center;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 18px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.step-title-area h2 {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  margin-bottom: 4px;
+}
+.step-title-area p {
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-family: 'JetBrains Mono', monospace;
+}
+
+/* Concept box */
+.concept-box {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 24px;
+  margin-bottom: 20px;
+}
+.concept-box h3 {
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.concept-box p, .concept-box li {
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.75;
+}
+.concept-box ul { padding-left: 18px; }
+.concept-box li { margin-bottom: 6px; }
+
+/* Highlight box */
+.highlight {
+  border-radius: 8px;
+  padding: 14px 18px;
+  margin: 14px 0;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.highlight.blue   { background: #0d1a35; border-left: 3px solid var(--accent-blue); color: #a8d4f5; }
+.highlight.green  { background: #0d2a18; border-left: 3px solid var(--accent-green); color: #a8f5c8; }
+.highlight.orange { background: #2a1a0d; border-left: 3px solid var(--accent-orange); color: #f5d4a8; }
+.highlight.purple { background: #1a0d2a; border-left: 3px solid var(--accent-purple); color: #d4a8f5; }
+.highlight.yellow { background: #2a250d; border-left: 3px solid var(--accent-yellow); color: #f5eca8; }
+
+/* SVG diagrams */
+.diagram {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 24px;
+  margin-bottom: 20px;
+  overflow-x: auto;
+}
+.diagram-title {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: var(--text-muted);
+  letter-spacing: 0.1em;
+  margin-bottom: 16px;
+}
+
+/* Grid layouts */
+.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 20px; }
+.three-col { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; margin-bottom: 20px; }
+
+/* Tech tag */
+.tech { display: inline-block; font-family: 'JetBrains Mono', monospace; font-size: 11px; padding: 2px 8px; border-radius: 6px; margin: 2px; }
+.tech-blue   { background: #0d1a35; color: var(--accent-blue); border: 1px solid #4fc3f720; }
+.tech-green  { background: #0d2a18; color: var(--accent-green); border: 1px solid #69f0ae20; }
+.tech-orange { background: #2a1a0d; color: var(--accent-orange); border: 1px solid #ffb74d20; }
+.tech-purple { background: #1a0d2a; color: var(--accent-purple); border: 1px solid #ce93d820; }
+
+/* Nav buttons */
+.nav-buttons {
+  display: flex;
+  gap: 12px;
+  margin-top: 32px;
+  padding-top: 24px;
+  border-top: 1px solid var(--border);
+}
+.nav-btn {
+  padding: 10px 20px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  border: none;
+  font-family: 'Inter', sans-serif;
+  transition: all 0.15s;
+}
+.nav-btn.prev { background: var(--surface2); color: var(--text-secondary); }
+.nav-btn.prev:hover { background: var(--border); color: var(--text-primary); }
+.nav-btn.next { background: var(--accent-blue); color: #0a0e14; }
+.nav-btn.next:hover { background: #81d4fa; }
+.nav-btn:disabled { opacity: 0.3; cursor: not-allowed; }
+
+/* Code block */
+.code {
+  background: #070b10;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px 18px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  line-height: 1.8;
+  color: #c9d1d9;
+  margin: 12px 0;
+  overflow-x: auto;
+}
+.code .c-blue { color: var(--accent-blue); }
+.code .c-green { color: var(--accent-green); }
+.code .c-orange { color: var(--accent-orange); }
+.code .c-purple { color: var(--accent-purple); }
+.code .c-muted { color: var(--text-muted); }
+
+strong { color: var(--text-primary); }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div class="badge">GOOGLE MAPS · REQUEST FLOW · DEEP DIVE</div>
+  <h1>How does "Bengaluru → Mumbai" work?</h1>
+  <div class="header-sub">Click each step → <span>understand every black box</span> from GPS to final route</div>
+</div>
+
+<div class="main">
+
+<!-- ── SIDEBAR ── -->
+<div class="sidebar">
+  <div class="sidebar-title">10 STEPS · TAP TO EXPLORE</div>
+
+  <button class="step-btn active" onclick="goTo(1)">
+    <div class="step-num">1</div>
+    <div><div class="step-label">Tu type karta hai "Mumbai"</div><div class="step-tag tech-blue">User Input</div></div>
+  </button>
+  <button class="step-btn" onclick="goTo(2)">
+    <div class="step-num">2</div>
+    <div><div class="step-label">Text → Lat/Lng coordinates</div><div class="step-tag tech-purple">Distributed Search</div></div>
+  </button>
+  <button class="step-btn" onclick="goTo(3)">
+    <div class="step-num">3</div>
+    <div><div class="step-label">Teri location kaise pata chali?</div><div class="step-tag tech-green">GPS / Wi-Fi / Cell</div></div>
+  </button>
+  <button class="step-btn" onclick="goTo(4)">
+    <div class="step-num">4</div>
+    <div><div class="step-label">Aerial distance calculate</div><div class="step-tag tech-orange">Haversine Formula</div></div>
+  </button>
+  <button class="step-btn" onclick="goTo(5)">
+    <div class="step-num">5</div>
+    <div><div class="step-label">Relevant segments identify</div><div class="step-tag tech-blue">Area Search + KV Store</div></div>
+  </button>
+  <button class="step-btn" onclick="goTo(6)">
+    <div class="step-num">6</div>
+    <div><div class="step-label">Exit point graph banta hai</div><div class="step-tag tech-purple">Segment Servers</div></div>
+  </button>
+  <button class="step-btn" onclick="goTo(7)">
+    <div class="step-num">7</div>
+    <div><div class="step-label">A* algorithm runs</div><div class="step-tag tech-orange">Graph Processing</div></div>
+  </button>
+  <button class="step-btn" onclick="goTo(8)">
+    <div class="step-num">8</div>
+    <div><div class="step-label">Route + ETA wapas aata hai</div><div class="step-tag tech-green">Route Finder</div></div>
+  </button>
+  <button class="step-btn" onclick="goTo(9)">
+    <div class="step-num">9</div>
+    <div><div class="step-label">Live navigation shuru</div><div class="step-tag tech-blue">Navigator + WebSocket</div></div>
+  </button>
+  <button class="step-btn" onclick="goTo(10)">
+    <div class="step-num">10</div>
+    <div><div class="step-label">Route se bhatka → Re-route</div><div class="step-tag tech-purple">Kafka Event</div></div>
+  </button>
+</div>
+
+<!-- ── CONTENT ── -->
+<div class="content">
+
+<!-- ═══════════ STEP 1 ═══════════ -->
+<div class="step-panel active" id="panel-1">
+  <div class="step-header">
+    <div class="step-number-big" style="background:#0d1a35; color:var(--accent-blue);">01</div>
+    <div class="step-title-area">
+      <h2 style="color:var(--accent-blue)">Tu type karta hai "Mumbai"</h2>
+      <p>USER INPUT · TYPEAHEAD · SEARCH SUGGESTION</p>
+    </div>
+  </div>
+
+  <div class="concept-box">
+    <h3>📱 Screen pe kya hota hai</h3>
+    <p>Tu Google Maps open karta hai, search bar mein <strong>"Mumbai"</strong> type karta hai. Jaise tu type karta hai, suggestions aane lagte hain:</p>
+    <ul style="margin-top:10px;">
+      <li>Mumbai, Maharashtra, India</li>
+      <li>Mumbai Central Station</li>
+      <li>Mumbai Airport (BOM)</li>
+    </ul>
+    <p style="margin-top:10px;">Ye suggestions kahan se aate hain? Ek <strong>Typeahead service</strong> se — jo teri partial text ko indexed place names ke against match karti hai.</p>
+  </div>
+
+  <div class="two-col">
+    <div class="concept-box">
+      <h3 style="color:var(--accent-green)">✅ Simple part</h3>
+      <p>Ye basically ek <strong>prefix search</strong> hai. "Mum" type kiya → toh "Mumbai*" se match hone wale saare places return karo. Trie data structure ya Elasticsearch se implement hota hai.</p>
+    </div>
+    <div class="concept-box">
+      <h3 style="color:var(--accent-orange)">⚡ Important detail</h3>
+      <p>Tu <strong>"Mumbai"</strong> select karta hai — abhi sirf ek <strong>text string</strong> hai system ke paas. System ko abhi tak nahi pata ki Mumbai duniya mein physically <em>kahan</em> hai. Woh next step mein hoga.</p>
+    </div>
+  </div>
+
+  <div class="highlight blue">
+    <strong>Interview angle:</strong> Typeahead ek separate service hai — Distributed Search. Ye maps ka part nahi, ye ek general-purpose autocomplete system hai jo places ka index maintain karta hai.
+  </div>
+
+  <div class="nav-buttons">
+    <button class="nav-btn prev" disabled>← Prev</button>
+    <button class="nav-btn next" onclick="goTo(2)">Next: Text → Coordinates →</button>
+  </div>
+</div>
+
+<!-- ═══════════ STEP 2 ═══════════ -->
+<div class="step-panel" id="panel-2">
+  <div class="step-header">
+    <div class="step-number-big" style="background:#1a0d2a; color:var(--accent-purple);">02</div>
+    <div class="step-title-area">
+      <h2 style="color:var(--accent-purple)">"Mumbai" → Lat/Lng Coordinates</h2>
+      <p>DISTRIBUTED SEARCH · GEOCODING · PLACE INDEX</p>
+    </div>
+  </div>
+
+  <div class="concept-box">
+    <h3>🗂️ Problem: Computer roads nahi jaanta, coordinates jaanta hai</h3>
+    <p>System ke andar koi "Mumbai" naam ka concept nahi hai. Graph mein sirf <strong>numbers</strong> hain — latitude aur longitude. Toh "Mumbai" ko <strong>lat/lng mein convert karna padega.</strong></p>
+    <div class="highlight purple" style="margin-top:14px;">
+      <strong>"Mumbai, Maharashtra, India"</strong><br>
+      → <strong style="font-family:'JetBrains Mono',monospace; font-size:13px;">{ lat: 19.0760, lng: 72.8777 }</strong>
+    </div>
+    <p style="margin-top:12px;">Ye conversion <strong>Geocoding</strong> kehlata hai. Distributed Search service ye karti hai.</p>
+  </div>
+
+  <div class="concept-box">
+    <h3>📦 Distributed Search ke andar kya hai?</h3>
+    <p>Ek massive index — duniya ke har known place ka:</p>
+    <div class="code">
+<span class="c-muted">// Simplified place index entry</span>
+{
+  <span class="c-blue">"name"</span>: <span class="c-green">"Mumbai, Maharashtra, India"</span>,
+  <span class="c-blue">"aliases"</span>: [<span class="c-green">"Bombay"</span>, <span class="c-green">"BOM"</span>],
+  <span class="c-blue">"lat"</span>: <span class="c-orange">19.0760</span>,
+  <span class="c-blue">"lng"</span>: <span class="c-orange">72.8777</span>,
+  <span class="c-blue">"type"</span>: <span class="c-green">"city"</span>,
+  <span class="c-blue">"importance_score"</span>: <span class="c-orange">0.98</span>  <span class="c-muted">// Mumbai > Mumbai Central</span>
+}
+    </div>
+    <p>Ye index <strong>sharded across multiple servers</strong> hota hai — kyunki billions of places hain. Elasticsearch ya custom inverted index use hota hai.</p>
+  </div>
+
+  <div class="highlight green">
+    <strong>End of Step 2:</strong> System ke paas ab do coordinates hain:<br>
+    <span style="font-family:'JetBrains Mono',monospace;">Source: { lat: 12.9716, lng: 77.5946 }  ← Bengaluru</span><br>
+    <span style="font-family:'JetBrains Mono',monospace;">Dest:   { lat: 19.0760, lng: 72.8777 }  ← Mumbai</span>
+  </div>
+
+  <div class="nav-buttons">
+    <button class="nav-btn prev" onclick="goTo(1)">← Prev</button>
+    <button class="nav-btn next" onclick="goTo(3)">Next: Location kaise pata chali →</button>
+  </div>
+</div>
+
+<!-- ═══════════ STEP 3 ═══════════ -->
+<div class="step-panel" id="panel-3">
+  <div class="step-header">
+    <div class="step-number-big" style="background:#0d2a18; color:var(--accent-green);">03</div>
+    <div class="step-title-area">
+      <h2 style="color:var(--accent-green)">Teri location kaise pata chali?</h2>
+      <p>GPS · WI-FI TRIANGULATION · CELL TOWER · LOCATION FINDER</p>
+    </div>
+  </div>
+
+  <div class="concept-box">
+    <h3>📍 The Big Black Box: Location Detection</h3>
+    <p>Ye actually <strong>teen different technologies</strong> ka combination hai. Phone automatically decide karta hai kaun si use karni hai — accuracy aur battery ke tradeoff ke basis pe.</p>
+  </div>
+
+  <div class="three-col">
+    <div class="concept-box" style="border-color:#4fc3f730;">
+      <h3 style="color:var(--accent-blue)">🛰️ GPS</h3>
+      <p style="font-size:12px; margin-bottom:10px;"><strong>Most accurate.</strong> Satellites se kaam karta hai.</p>
+      <p style="font-size:12px;"><strong>Kaise:</strong> Phone ek saath 4+ GPS satellites se signals receive karta hai. Har satellite ka signal alag time pe pahunchta hai. Time difference se <strong>triangulation</strong> hoti hai.</p>
+      <div style="margin-top:10px;">
+        <div class="tech tech-blue">Accuracy: ~3-5m</div><br>
+        <div class="tech tech-blue" style="margin-top:4px;">Battery: High drain</div><br>
+        <div class="tech tech-blue" style="margin-top:4px;">Indoor: ❌ Works poorly</div>
+      </div>
+    </div>
+    <div class="concept-box" style="border-color:#ffb74d30;">
+      <h3 style="color:var(--accent-orange)">📶 Wi-Fi</h3>
+      <p style="font-size:12px; margin-bottom:10px;"><strong>Medium accuracy.</strong> Nearby Wi-Fi networks se.</p>
+      <p style="font-size:12px;"><strong>Kaise:</strong> Google ne duniya ke <strong>billions of Wi-Fi routers ka location database</strong> banaya hai. Tera phone nearby routers ke MAC addresses scan karta hai → database se unka location lookup hota hai → tera approximate location milta hai.</p>
+      <div style="margin-top:10px;">
+        <div class="tech tech-orange">Accuracy: ~15-40m</div><br>
+        <div class="tech tech-orange" style="margin-top:4px;">Battery: Low drain</div><br>
+        <div class="tech tech-orange" style="margin-top:4px;">Indoor: ✅ Works well</div>
+      </div>
+    </div>
+    <div class="concept-box" style="border-color:#ce93d830;">
+      <h3 style="color:var(--accent-purple)">📡 Cell Tower</h3>
+      <p style="font-size:12px; margin-bottom:10px;"><strong>Least accurate.</strong> Telecom towers se.</p>
+      <p style="font-size:12px;"><strong>Kaise:</strong> Tera phone nearby cell towers ke signal strength se approximate location estimate karta hai. Ek tower ka area bohot bada hota hai — isliye accuracy kam.</p>
+      <div style="margin-top:10px;">
+        <div class="tech tech-purple">Accuracy: ~300m-3km</div><br>
+        <div class="tech tech-purple" style="margin-top:4px;">Battery: Very low</div><br>
+        <div class="tech tech-purple" style="margin-top:4px;">Everywhere: ✅ Always works</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="diagram">
+    <div class="diagram-title">HOW GPS TRIANGULATION WORKS</div>
+    <svg width="100%" viewBox="0 0 700 280" xmlns="http://www.w3.org/2000/svg">
+      <rect width="700" height="280" fill="#0d1520" rx="8"/>
+
+      <!-- Satellites -->
+      <circle cx="100" cy="50" r="18" fill="#0d1a35" stroke="#4fc3f760"/>
+      <text x="100" y="44" text-anchor="middle" font-size="14">🛰️</text>
+      <text x="100" y="76" text-anchor="middle" fill="#4fc3f7" font-size="10">SAT-1</text>
+
+      <circle cx="350" cy="30" r="18" fill="#0d1a35" stroke="#4fc3f760"/>
+      <text x="350" y="24" text-anchor="middle" font-size="14">🛰️</text>
+      <text x="350" y="56" text-anchor="middle" fill="#4fc3f7" font-size="10">SAT-2</text>
+
+      <circle cx="600" cy="50" r="18" fill="#0d1a35" stroke="#4fc3f760"/>
+      <text x="600" y="44" text-anchor="middle" font-size="14">🛰️</text>
+      <text x="600" y="76" text-anchor="middle" fill="#4fc3f7" font-size="10">SAT-3</text>
+
+      <circle cx="200" cy="40" r="18" fill="#0d1a35" stroke="#4fc3f760"/>
+      <text x="200" y="34" text-anchor="middle" font-size="14">🛰️</text>
+      <text x="200" y="66" text-anchor="middle" fill="#4fc3f7" font-size="10">SAT-4</text>
+
+      <!-- Phone -->
+      <rect x="320" y="180" width="60" height="70" rx="6" fill="#1a2230" stroke="#69f0ae60"/>
+      <text x="350" y="210" text-anchor="middle" font-size="20">📱</text>
+      <text x="350" y="238" text-anchor="middle" fill="#69f0ae" font-size="10" font-weight="600">YOU</text>
+      <text x="350" y="252" text-anchor="middle" fill="#3d5066" font-size="9">Bengaluru</text>
+
+      <!-- Signal lines -->
+      <line x1="110" y1="62" x2="328" y2="188" stroke="#4fc3f730" stroke-width="1.5" stroke-dasharray="6,4"/>
+      <line x1="210" y1="52" x2="335" y2="185" stroke="#4fc3f730" stroke-width="1.5" stroke-dasharray="6,4"/>
+      <line x1="350" y1="48" x2="350" y2="178" stroke="#4fc3f730" stroke-width="1.5" stroke-dasharray="6,4"/>
+      <line x1="590" y1="62" x2="372" y2="188" stroke="#4fc3f730" stroke-width="1.5" stroke-dasharray="6,4"/>
+
+      <!-- Signal labels -->
+      <text x="185" y="138" fill="#4fc3f790" font-size="9" font-family="JetBrains Mono">t=12.003ms</text>
+      <text x="250" y="115" fill="#4fc3f790" font-size="9" font-family="JetBrains Mono">t=12.001ms</text>
+      <text x="355" y="130" fill="#4fc3f790" font-size="9" font-family="JetBrains Mono">t=12.000ms</text>
+      <text x="465" y="138" fill="#4fc3f790" font-size="9" font-family="JetBrains Mono">t=12.005ms</text>
+
+      <!-- Explanation box -->
+      <rect x="30" y="200" width="260" height="65" rx="6" fill="#0d2a18" stroke="#69f0ae30"/>
+      <text x="45" y="220" fill="#69f0ae" font-size="11" font-weight="600">Time difference → Distance</text>
+      <text x="45" y="238" fill="#7a8fa6" font-size="10">Each satellite sends signal at same time.</text>
+      <text x="45" y="253" fill="#7a8fa6" font-size="10">Arrival time diff = how far you are.</text>
+      <text x="45" y="268" fill="#7a8fa6" font-size="10">4 satellites → exact 3D position.</text>
+
+      <rect x="420" y="200" width="250" height="65" rx="6" fill="#2a1f0d" stroke="#fff17630"/>
+      <text x="435" y="220" fill="#fff176" font-size="11" font-weight="600">Phone priority order:</text>
+      <text x="435" y="238" fill="#7a8fa6" font-size="10">1. GPS (outdoor, high accuracy)</text>
+      <text x="435" y="253" fill="#7a8fa6" font-size="10">2. Wi-Fi (indoor fallback)</text>
+      <text x="435" y="268" fill="#7a8fa6" font-size="10">3. Cell tower (last resort)</text>
+    </svg>
+  </div>
+
+  <div class="highlight yellow">
+    <strong>Interesting fact:</strong> GPS satellites mein atomic clocks hote hain — nanosecond accuracy. Light 1 nanosecond mein ~30cm travel karti hai. Isliye time precision = location precision.
+  </div>
+
+  <div class="nav-buttons">
+    <button class="nav-btn prev" onclick="goTo(2)">← Prev</button>
+    <button class="nav-btn next" onclick="goTo(4)">Next: Aerial Distance →</button>
+  </div>
+</div>
+
+<!-- ═══════════ STEP 4 ═══════════ -->
+<div class="step-panel" id="panel-4">
+  <div class="step-header">
+    <div class="step-number-big" style="background:#2a1a0d; color:var(--accent-orange);">04</div>
+    <div class="step-title-area">
+      <h2 style="color:var(--accent-orange)">Aerial Distance: Haversine Formula</h2>
+      <p>AREA SEARCH SERVICE · SCOPE LIMITING · BOUNDING BOX</p>
+    </div>
+  </div>
+
+  <div class="concept-box">
+    <h3>✈️ "As the crow flies" distance — kyun chahiye?</h3>
+    <p>Ab system ke paas source aur destination ke coordinates hain. Next problem: <strong>duniya mein lakhs of segments hain — kaun se load karein?</strong></p>
+    <p style="margin-top:10px;">Simple answer: <strong>pehle straight-line distance nikalo</strong>. Bengaluru → Mumbai ka aerial distance ~840 km hai. Toh clearly Rajasthan, Delhi, ya Chennai ke segments relevant nahi hain. Sirf wo segments load karo jo is 840 km corridor ke andar hain.</p>
+  </div>
+
+  <div class="diagram">
+    <div class="diagram-title">HAVERSINE: EARTH IS A SPHERE, NOT FLAT</div>
+    <svg width="100%" viewBox="0 0 700 300" xmlns="http://www.w3.org/2000/svg">
+      <rect width="700" height="300" fill="#0d1520" rx="8"/>
+
+      <!-- Earth circle -->
+      <circle cx="200" cy="150" r="120" fill="#0d1a35" stroke="#4fc3f720"/>
+      <circle cx="200" cy="150" r="120" fill="none" stroke="#1e2d3d" stroke-width="1" stroke-dasharray="8,6"/>
+
+      <!-- Curved path on earth -->
+      <path d="M 140 220 Q 200 100 260 110" stroke="#ffb74d" stroke-width="2.5" fill="none"/>
+      <circle cx="140" cy="220" r="6" fill="#69f0ae"/>
+      <circle cx="260" cy="110" r="6" fill="#ef5350"/>
+
+      <text x="125" y="242" fill="#69f0ae" font-size="11" font-weight="600">Bengaluru</text>
+      <text x="245" y="105" fill="#ef5350" font-size="11" font-weight="600">Mumbai</text>
+
+      <!-- Straight line (wrong) -->
+      <line x1="140" y1="220" x2="260" y2="110" stroke="#3d5066" stroke-width="1.5" stroke-dasharray="5,4"/>
+      <text x="155" y="175" fill="#3d5066" font-size="9" transform="rotate(-45, 155, 175)">flat earth (wrong)</text>
+
+      <!-- Labels -->
+      <text x="175" y="155" fill="#ffb74d" font-size="10" font-weight="600">~840 km</text>
+      <text x="170" y="168" fill="#7a8fa6" font-size="9">(curved path)</text>
+
+      <!-- Formula box -->
+      <rect x="370" y="40" width="300" height="220" rx="10" fill="#131920" stroke="#1e2d3d"/>
+      <text x="390" y="65" fill="#7a8fa6" font-size="10" font-family="JetBrains Mono" letter-spacing="1">HAVERSINE FORMULA</text>
+
+      <text x="390" y="95" fill="#4fc3f7" font-size="12" font-family="JetBrains Mono">Δlat = lat2 - lat1</text>
+      <text x="390" y="115" fill="#4fc3f7" font-size="12" font-family="JetBrains Mono">Δlng = lng2 - lng1</text>
+
+      <text x="390" y="145" fill="#ce93d8" font-size="12" font-family="JetBrains Mono">a = sin²(Δlat/2)</text>
+      <text x="390" y="163" fill="#ce93d8" font-size="12" font-family="JetBrains Mono">  + cos(lat1)·cos(lat2)</text>
+      <text x="390" y="181" fill="#ce93d8" font-size="12" font-family="JetBrains Mono">  · sin²(Δlng/2)</text>
+
+      <text x="390" y="210" fill="#69f0ae" font-size="12" font-family="JetBrains Mono">d = 2R · arcsin(√a)</text>
+
+      <text x="390" y="240" fill="#3d5066" font-size="10" font-family="JetBrains Mono">R = 6371 km (Earth radius)</text>
+
+      <!-- Bounding box illustration -->
+      <rect x="80" y="80" width="240" height="140" rx="4" fill="none" stroke="#ffb74d30" stroke-width="1.5" stroke-dasharray="6,4"/>
+      <text x="100" y="96" fill="#ffb74d80" font-size="9">Bounding box — only</text>
+      <text x="100" y="108" fill="#ffb74d80" font-size="9">load segments inside this</text>
+    </svg>
+  </div>
+
+  <div class="two-col">
+    <div class="concept-box">
+      <h3 style="color:var(--accent-orange)">Kyun "aerial" distance?</h3>
+      <p>Kyunki road route hamesha aerial distance se <strong>longer</strong> hota hai (road straight nahi hota). Toh aerial distance ek <strong>lower bound</strong> hai. Agar aerial = 840km, toh road route definitely 840km se zyada hoga.</p>
+      <p style="margin-top:8px;">Toh agar hum 840km radius mein saare segments load karein, toh hum koi relevant segment miss nahi karenge.</p>
+    </div>
+    <div class="concept-box">
+      <h3 style="color:var(--accent-green)">Result kya milta hai?</h3>
+      <p>Ek <strong>bounding box</strong> ya radius milta hai. Sirf us area ke segments Area Search Service ke paas jaate hain. Baaki duniya ignore.</p>
+      <p style="margin-top:8px;">Bengaluru → Mumbai ke liye shayad ~200-300 segments relevant honge. Global map mein lakh+ segments hain. Massive optimization.</p>
+    </div>
+  </div>
+
+  <div class="nav-buttons">
+    <button class="nav-btn prev" onclick="goTo(3)">← Prev</button>
+    <button class="nav-btn next" onclick="goTo(5)">Next: Segments Identify →</button>
+  </div>
+</div>
+
+<!-- ═══════════ STEP 5 ═══════════ -->
+<div class="step-panel" id="panel-5">
+  <div class="step-header">
+    <div class="step-number-big" style="background:#0d1a35; color:var(--accent-blue);">05</div>
+    <div class="step-title-area">
+      <h2 style="color:var(--accent-blue)">Relevant Segments Identify Karna</h2>
+      <p>AREA SEARCH SERVICE · KEY-VALUE STORE · SEGMENT ROUTING</p>
+    </div>
+  </div>
+
+  <div class="concept-box">
+    <h3>🗺️ Segment kya hota hai — ek baar phir clearly</h3>
+    <p>Duniya ka poora map <strong>chhote geographic tukdon</strong> mein divided hai. Har tukda = 1 segment.</p>
+    <ul style="margin-top:10px;">
+      <li>Urban area (Bengaluru city center): ~2×2 km ke chhote segments — kyunki roads dense hain</li>
+      <li>Rural area (Maharashtra highway): ~20×20 km ke bade segments — roads sparse hain</li>
+      <li>Har segment ka apna <strong>graph</strong> hai (nodes + edges)</li>
+      <li>Har segment ek <strong>dedicated server</strong> pe live hai — RAM mein loaded</li>
+    </ul>
+  </div>
+
+  <div class="diagram">
+    <div class="diagram-title">SEGMENT MAP — BENGALURU TO MUMBAI CORRIDOR</div>
+    <svg width="100%" viewBox="0 0 680 340" xmlns="http://www.w3.org/2000/svg">
+      <rect width="680" height="340" fill="#0d1520" rx="8"/>
+
+      <!-- Grid of segments -->
+      <!-- Row 1 -->
+      <rect x="30" y="30" width="80" height="60" rx="4" fill="#131920" stroke="#1e2d3d"/>
+      <rect x="115" y="30" width="80" height="60" rx="4" fill="#131920" stroke="#1e2d3d"/>
+      <rect x="200" y="30" width="80" height="60" rx="4" fill="#0d1a35" stroke="#4fc3f740"/>
+      <rect x="285" y="30" width="80" height="60" rx="4" fill="#0d1a35" stroke="#4fc3f740"/>
+      <rect x="370" y="30" width="80" height="60" rx="4" fill="#131920" stroke="#1e2d3d"/>
+      <rect x="455" y="30" width="80" height="60" rx="4" fill="#131920" stroke="#1e2d3d"/>
+      <rect x="540" y="30" width="110" height="60" rx="4" fill="#131920" stroke="#1e2d3d"/>
+
+      <!-- Row 2 -->
+      <rect x="30" y="100" width="80" height="60" rx="4" fill="#131920" stroke="#1e2d3d"/>
+      <rect x="115" y="100" width="80" height="60" rx="4" fill="#0d1a35" stroke="#4fc3f740"/>
+      <rect x="200" y="100" width="80" height="60" rx="4" fill="#0d2a18" stroke="#69f0ae50"/>
+      <rect x="285" y="100" width="80" height="60" rx="4" fill="#0d2a18" stroke="#69f0ae50"/>
+      <rect x="370" y="100" width="80" height="60" rx="4" fill="#0d2a18" stroke="#69f0ae50"/>
+      <rect x="455" y="100" width="80" height="60" rx="4" fill="#0d1a35" stroke="#4fc3f740"/>
+      <rect x="540" y="100" width="110" height="60" rx="4" fill="#131920" stroke="#1e2d3d"/>
+
+      <!-- Row 3 -->
+      <rect x="30" y="170" width="80" height="60" rx="4" fill="#131920" stroke="#1e2d3d"/>
+      <rect x="115" y="170" width="80" height="60" rx="4" fill="#131920" stroke="#1e2d3d"/>
+      <rect x="200" y="170" width="80" height="60" rx="4" fill="#0d2a18" stroke="#69f0ae50"/>
+      <rect x="285" y="170" width="80" height="60" rx="4" fill="#0d2a18" stroke="#69f0ae50"/>
+      <rect x="370" y="170" width="80" height="60" rx="4" fill="#2a1a0d" stroke="#ffb74d50"/>
+      <rect x="455" y="170" width="80" height="60" rx="4" fill="#131920" stroke="#1e2d3d"/>
+      <rect x="540" y="170" width="110" height="60" rx="4" fill="#131920" stroke="#1e2d3d"/>
+
+      <!-- Row 4 -->
+      <rect x="30" y="240" width="80" height="60" rx="4" fill="#131920" stroke="#1e2d3d"/>
+      <rect x="115" y="240" width="80" height="60" rx="4" fill="#131920" stroke="#1e2d3d"/>
+      <rect x="200" y="240" width="80" height="60" rx="4" fill="#131920" stroke="#1e2d3d"/>
+      <rect x="285" y="240" width="80" height="60" rx="4" fill="#0d1a35" stroke="#4fc3f740"/>
+      <rect x="370" y="240" width="80" height="60" rx="4" fill="#2a1a0d" stroke="#ffb74d50"/>
+      <rect x="455" y="240" width="80" height="60" rx="4" fill="#131920" stroke="#1e2d3d"/>
+      <rect x="540" y="240" width="110" height="60" rx="4" fill="#131920" stroke="#1e2d3d"/>
+
+      <!-- Source (Bengaluru) -->
+      <circle cx="240" cy="130" r="10" fill="#69f0ae"/>
+      <text x="240" y="134" text-anchor="middle" font-size="10" fill="#0d1520" font-weight="700">B</text>
+      <text x="240" y="150" text-anchor="middle" fill="#69f0ae" font-size="9">Bengaluru</text>
+
+      <!-- Destination (Mumbai) -->
+      <circle cx="410" cy="200" r="10" fill="#ef5350"/>
+      <text x="410" y="204" text-anchor="middle" font-size="10" fill="white" font-weight="700">M</text>
+      <text x="410" y="220" text-anchor="middle" fill="#ef5350" font-size="9">Mumbai</text>
+
+      <!-- Route line through segments -->
+      <path d="M 240 130 Q 290 130 330 150 Q 370 170 410 200" stroke="#ffb74d" stroke-width="2" fill="none" stroke-dasharray="5,3"/>
+
+      <!-- Legend -->
+      <rect x="30" y="310" width="14" height="10" rx="2" fill="#0d2a18" stroke="#69f0ae50"/>
+      <text x="50" y="320" fill="#7a8fa6" font-size="10">Relevant segments (loaded)</text>
+      <rect x="220" y="310" width="14" height="10" rx="2" fill="#131920" stroke="#1e2d3d"/>
+      <text x="240" y="320" fill="#7a8fa6" font-size="10">Irrelevant (ignored)</text>
+      <rect x="390" y="310" width="14" height="10" rx="2" fill="#2a1a0d" stroke="#ffb74d50"/>
+      <text x="410" y="320" fill="#7a8fa6" font-size="10">Route corridor</text>
+    </svg>
+  </div>
+
+  <div class="concept-box">
+    <h3>🔑 Key-Value Store ka role</h3>
+    <p>Jab Area Search Service ko pata chala ki <em>kaun se segments relevant hain</em>, usne abhi sirf geographic coordinates use kiye. But ab question hai: <strong>ye segments kaun se servers pe hain?</strong></p>
+    <p style="margin-top:10px;">Yahan Key-Value Store (Redis) aata hai:</p>
+    <div class="code">
+<span class="c-muted">// KV Store lookup</span>
+segmentID: "SEG_BLR_042"  →  serverID: "graph-server-17"
+segmentID: "SEG_PUN_011"  →  serverID: "graph-server-31"
+segmentID: "SEG_MUM_008"  →  serverID: "graph-server-52"
+
+<span class="c-muted">// Also stores boundary coords for filtering</span>
+segmentID: "SEG_BLR_042"  →  { minLat: 12.90, maxLat: 12.98,
+                                minLng: 77.55, maxLng: 77.65 }
+    </div>
+    <div class="highlight blue" style="margin-top:12px;">
+      <strong>Why KV Store?</strong> O(1) lookup. Graph Processing Service ko turat pata lag jaata hai ki <em>"is segment ka data kaun se server pe jaake maangna hai"</em> — bina koi search kiye.
+    </div>
+  </div>
+
+  <div class="nav-buttons">
+    <button class="nav-btn prev" onclick="goTo(4)">← Prev</button>
+    <button class="nav-btn next" onclick="goTo(6)">Next: Exit Point Graph →</button>
+  </div>
+</div>
+
+<!-- ═══════════ STEP 6 ═══════════ -->
+<div class="step-panel" id="panel-6">
+  <div class="step-header">
+    <div class="step-number-big" style="background:#1a0d2a; color:var(--accent-purple);">06</div>
+    <div class="step-title-area">
+      <h2 style="color:var(--accent-purple)">Exit Point Graph Banta Hai</h2>
+      <p>SEGMENT SERVERS · EXIT POINTS · HIGH-LEVEL GRAPH CONSTRUCTION</p>
+    </div>
+  </div>
+
+  <div class="concept-box">
+    <h3>🚪 Exit Points — The Highway On-Ramp Analogy</h3>
+    <p>Bengaluru → Mumbai jaate waqt hum <strong>har gully nahi dekhte.</strong> Hum highway pe chadh jaate hain, highway pe travel karte hain, aur Mumbai ke paas exit lete hain.</p>
+    <p style="margin-top:10px;"><strong>Exit points wahi kaam karte hain.</strong> Ye wo intersections hain jo segment ki boundary pe hain aur neighboring segment se connect hote hain.</p>
+  </div>
+
+  <div class="diagram">
+    <div class="diagram-title">EXIT POINTS: HOW SEGMENTS CONNECT</div>
+    <svg width="100%" viewBox="0 0 680 360" xmlns="http://www.w3.org/2000/svg">
+      <rect width="680" height="360" fill="#0d1520" rx="8"/>
+
+      <!-- Segment 1 (Bengaluru) -->
+      <rect x="30" y="40" width="230" height="180" rx="8" fill="#0d2a18" stroke="#69f0ae40"/>
+      <text x="145" y="62" text-anchor="middle" fill="#69f0ae" font-size="11" font-weight="600">Segment: Bengaluru</text>
+
+      <!-- Internal nodes S1 -->
+      <circle cx="70" cy="100" r="5" fill="#3d5066"/>
+      <circle cx="120" cy="90" r="5" fill="#3d5066"/>
+      <circle cx="80" cy="150" r="5" fill="#3d5066"/>
+      <circle cx="150" cy="140" r="5" fill="#3d5066"/>
+      <circle cx="100" cy="190" r="5" fill="#3d5066"/>
+      <circle cx="170" cy="185" r="5" fill="#3d5066"/>
+
+      <!-- Internal edges S1 -->
+      <line x1="70" y1="100" x2="120" y2="90" stroke="#3d5066" stroke-width="1"/>
+      <line x1="70" y1="100" x2="80" y2="150" stroke="#3d5066" stroke-width="1"/>
+      <line x1="120" y1="90" x2="150" y2="140" stroke="#3d5066" stroke-width="1"/>
+      <line x1="80" y1="150" x2="150" y2="140" stroke="#3d5066" stroke-width="1"/>
+      <line x1="80" y1="150" x2="100" y2="190" stroke="#3d5066" stroke-width="1"/>
+      <line x1="150" y1="140" x2="170" y2="185" stroke="#3d5066" stroke-width="1"/>
+      <line x1="100" y1="190" x2="170" y2="185" stroke="#3d5066" stroke-width="1"/>
+
+      <!-- Source -->
+      <circle cx="80" cy="100" r="8" fill="#69f0ae"/>
+      <text x="80" y="104" text-anchor="middle" font-size="9" fill="#0d1520" font-weight="700">S</text>
+      <text x="80" y="122" text-anchor="middle" fill="#69f0ae" font-size="9">Source</text>
+
+      <!-- Exit points S1 -->
+      <circle cx="240" cy="100" r="8" fill="#fff176" stroke="#fff17660"/>
+      <text x="240" y="104" text-anchor="middle" font-size="8" fill="#0d1520" font-weight="700">E1</text>
+      <circle cx="240" cy="160" r="8" fill="#fff176" stroke="#fff17660"/>
+      <text x="240" y="164" text-anchor="middle" font-size="8" fill="#0d1520" font-weight="700">E2</text>
+
+      <!-- Internal to exit lines -->
+      <line x1="150" y1="140" x2="232" y2="103" stroke="#69f0ae50" stroke-width="1.5"/>
+      <line x1="170" y1="185" x2="232" y2="163" stroke="#69f0ae50" stroke-width="1.5"/>
+
+      <!-- Segment 2 (Middle) -->
+      <rect x="260" y="40" width="160" height="180" rx="8" fill="#2a1a0d" stroke="#ffb74d40"/>
+      <text x="340" y="62" text-anchor="middle" fill="#ffb74d" font-size="11" font-weight="600">Segment: Pune</text>
+
+      <!-- Internal nodes S2 -->
+      <circle cx="290" cy="110" r="4" fill="#3d5066"/>
+      <circle cx="340" cy="95" r="4" fill="#3d5066"/>
+      <circle cx="300" cy="160" r="4" fill="#3d5066"/>
+      <circle cx="360" cy="155" r="4" fill="#3d5066"/>
+      <line x1="290" y1="110" x2="340" y2="95" stroke="#3d5066" stroke-width="1"/>
+      <line x1="290" y1="110" x2="300" y2="160" stroke="#3d5066" stroke-width="1"/>
+      <line x1="340" y1="95" x2="360" y2="155" stroke="#3d5066" stroke-width="1"/>
+      <line x1="300" y1="160" x2="360" y2="155" stroke="#3d5066" stroke-width="1"/>
+
+      <!-- Exit points S2 left -->
+      <circle cx="268" cy="100" r="8" fill="#fff176" stroke="#fff17660"/>
+      <text x="268" y="104" text-anchor="middle" font-size="8" fill="#0d1520" font-weight="700">E3</text>
+      <circle cx="268" cy="160" r="8" fill="#fff176" stroke="#fff17660"/>
+      <text x="268" y="164" text-anchor="middle" font-size="8" fill="#0d1520" font-weight="700">E4</text>
+
+      <!-- Exit points S2 right -->
+      <circle cx="412" cy="100" r="8" fill="#fff176" stroke="#fff17660"/>
+      <text x="412" y="104" text-anchor="middle" font-size="8" fill="#0d1520" font-weight="700">E5</text>
+      <circle cx="412" cy="160" r="8" fill="#fff176" stroke="#fff17660"/>
+      <text x="412" y="164" text-anchor="middle" font-size="8" fill="#0d1520" font-weight="700">E6</text>
+
+      <!-- Segment 3 (Mumbai) -->
+      <rect x="430" y="40" width="220" height="180" rx="8" fill="#0d1a35" stroke="#4fc3f740"/>
+      <text x="540" y="62" text-anchor="middle" fill="#4fc3f7" font-size="11" font-weight="600">Segment: Mumbai</text>
+
+      <!-- Internal nodes S3 -->
+      <circle cx="470" cy="110" r="5" fill="#3d5066"/>
+      <circle cx="530" cy="95" r="5" fill="#3d5066"/>
+      <circle cx="490" cy="155" r="5" fill="#3d5066"/>
+      <circle cx="560" cy="145" r="5" fill="#3d5066"/>
+      <circle cx="600" cy="120" r="5" fill="#3d5066"/>
+      <line x1="470" y1="110" x2="530" y2="95" stroke="#3d5066" stroke-width="1"/>
+      <line x1="530" y1="95" x2="600" y2="120" stroke="#3d5066" stroke-width="1"/>
+      <line x1="470" y1="110" x2="490" y2="155" stroke="#3d5066" stroke-width="1"/>
+      <line x1="560" y1="145" x2="600" y2="120" stroke="#3d5066" stroke-width="1"/>
+      <line x1="490" y1="155" x2="560" y2="145" stroke="#3d5066" stroke-width="1"/>
+
+      <!-- Exit points S3 -->
+      <circle cx="438" cy="100" r="8" fill="#fff176" stroke="#fff17660"/>
+      <text x="438" y="104" text-anchor="middle" font-size="8" fill="#0d1520" font-weight="700">E7</text>
+      <circle cx="438" cy="160" r="8" fill="#fff176" stroke="#fff17660"/>
+      <text x="438" y="164" text-anchor="middle" font-size="8" fill="#0d1520" font-weight="700">E8</text>
+
+      <!-- Destination -->
+      <circle cx="600" cy="130" r="8" fill="#ef5350"/>
+      <text x="600" y="134" text-anchor="middle" font-size="9" fill="white" font-weight="700">D</text>
+      <text x="600" y="152" text-anchor="middle" fill="#ef5350" font-size="9">Mumbai</text>
+
+      <!-- Cross-segment connections (the high-level graph) -->
+      <line x1="248" y1="100" x2="260" y2="100" stroke="#fff176" stroke-width="2"/>
+      <line x1="248" y1="160" x2="260" y2="160" stroke="#fff176" stroke-width="2"/>
+      <line x1="420" y1="100" x2="430" y2="100" stroke="#fff176" stroke-width="2"/>
+      <line x1="420" y1="160" x2="430" y2="160" stroke="#fff176" stroke-width="2"/>
+
+      <!-- Internal E-to-E connections -->
+      <line x1="276" y1="100" x2="404" y2="100" stroke="#ffb74d" stroke-width="1.5" stroke-dasharray="5,3"/>
+      <line x1="276" y1="160" x2="404" y2="160" stroke="#ffb74d" stroke-width="1.5" stroke-dasharray="5,3"/>
+      <line x1="276" y1="100" x2="404" y2="160" stroke="#ffb74d50" stroke-width="1" stroke-dasharray="4,4"/>
+
+      <!-- High level path highlighted -->
+      <circle cx="80" cy="100" r="8" fill="#69f0ae"/>
+      <text x="80" y="104" text-anchor="middle" font-size="9" fill="#0d1520" font-weight="700">S</text>
+      <line x1="88" y1="100" x2="232" y2="100" stroke="#69f0ae" stroke-width="2.5"/>
+      <line x1="248" y1="100" x2="260" y2="100" stroke="#69f0ae" stroke-width="2.5"/>
+      <line x1="276" y1="100" x2="404" y2="100" stroke="#69f0ae" stroke-width="2.5"/>
+      <line x1="420" y1="100" x2="446" y2="100" stroke="#69f0ae" stroke-width="2.5"/>
+      <line x1="470" y1="110" x2="600" y2="130" stroke="#69f0ae" stroke-width="2.5" stroke-dasharray="6,3"/>
+
+      <!-- Labels -->
+      <text x="340" y="260" text-anchor="middle" fill="#fff176" font-size="11" font-weight="600">Exit Points (Yellow) = Bridges between segments</text>
+      <text x="340" y="278" text-anchor="middle" fill="#7a8fa6" font-size="10">Internal roads (grey) are IGNORED for long-distance routing</text>
+      <text x="340" y="296" text-anchor="middle" fill="#69f0ae" font-size="10">Only exit-point graph (green path) is used → much smaller graph → faster A*</text>
+
+      <!-- Legend -->
+      <circle cx="50" cy="320" r="5" fill="#fff176"/>
+      <text x="62" y="324" fill="#7a8fa6" font-size="10">Exit Point</text>
+      <circle cx="150" cy="320" r="5" fill="#3d5066"/>
+      <text x="162" y="324" fill="#7a8fa6" font-size="10">Internal Node</text>
+      <line x1="255" y1="320" x2="290" y2="320" stroke="#69f0ae" stroke-width="2"/>
+      <text x="298" y="324" fill="#7a8fa6" font-size="10">Chosen Route</text>
+    </svg>
+  </div>
+
+  <div class="highlight yellow">
+    <strong>Key Insight:</strong> Exit points ke beech ke paths already pre-computed hain (offline). Toh jab routing request aati hai, hum sirf pre-computed values use karte hain — real-time mein heavy computation nahi hota.
+  </div>
+
+  <div class="nav-buttons">
+    <button class="nav-btn prev" onclick="goTo(5)">← Prev</button>
+    <button class="nav-btn next" onclick="goTo(7)">Next: A* Algorithm →</button>
+  </div>
+</div>
+
+<!-- ═══════════ STEP 7 ═══════════ -->
+<div class="step-panel" id="panel-7">
+  <div class="step-header">
+    <div class="step-number-big" style="background:#2a1a0d; color:var(--accent-orange);">07</div>
+    <div class="step-title-area">
+      <h2 style="color:var(--accent-orange)">A* Algorithm Runs</h2>
+      <p>GRAPH PROCESSING SERVICE · SHORTEST PATH · f(n) = g(n) + h(n)</p>
+    </div>
+  </div>
+
+  <div class="concept-box">
+    <h3>🧭 A* — Smarter than Dijkstra</h3>
+    <p>Ab hamare paas exit-point graph hai. Ab is graph pe shortest path nikalna hai. <strong>A* algorithm</strong> use hota hai.</p>
+    <div class="highlight orange" style="margin-top:12px;">
+      <strong>Formula:</strong> f(n) = g(n) + h(n)<br><br>
+      <strong>g(n)</strong> = Start se n tak ka actual cost (ab tak kitna travel hua)<br>
+      <strong>h(n)</strong> = n se goal tak ka estimated cost (heuristic — usually straight-line distance)<br>
+      <strong>f(n)</strong> = Total estimated cost of path through n
+    </div>
+  </div>
+
+  <div class="diagram">
+    <div class="diagram-title">A* vs DIJKSTRA — SEARCH PATTERN COMPARISON</div>
+    <svg width="100%" viewBox="0 0 680 280" xmlns="http://www.w3.org/2000/svg">
+      <rect width="680" height="280" fill="#0d1520" rx="8"/>
+
+      <!-- Dijkstra side -->
+      <text x="170" y="30" text-anchor="middle" fill="#ef5350" font-size="13" font-weight="600">Dijkstra</text>
+      <text x="170" y="46" text-anchor="middle" fill="#7a8fa6" font-size="10">Explores in all directions</text>
+
+      <!-- Dijkstra source -->
+      <circle cx="170" cy="140" r="10" fill="#69f0ae"/>
+      <text x="170" y="144" text-anchor="middle" font-size="9" fill="#0d1520" font-weight="700">S</text>
+
+      <!-- Dijkstra explored nodes (circle pattern) -->
+      <circle cx="170" cy="140" r="65" fill="none" stroke="#ef535030" stroke-width="1" stroke-dasharray="4,4"/>
+      <circle cx="170" cy="140" r="45" fill="none" stroke="#ef535050" stroke-width="1" stroke-dasharray="4,4"/>
+
+      <!-- Many explored nodes -->
+      <circle cx="135" cy="100" r="5" fill="#ef535060"/>
+      <circle cx="170" cy="90" r="5" fill="#ef535060"/>
+      <circle cx="205" cy="100" r="5" fill="#ef535060"/>
+      <circle cx="220" cy="140" r="5" fill="#ef535060"/>
+      <circle cx="205" cy="180" r="5" fill="#ef535060"/>
+      <circle cx="170" cy="190" r="5" fill="#ef535060"/>
+      <circle cx="135" cy="180" r="5" fill="#ef535060"/>
+      <circle cx="120" cy="140" r="5" fill="#ef535060"/>
+      <circle cx="148" cy="110" r="4" fill="#ef535040"/>
+      <circle cx="192" cy="110" r="4" fill="#ef535040"/>
+      <circle cx="210" cy="120" r="4" fill="#ef535040"/>
+
+      <!-- Dijkstra destination (far right) -->
+      <circle cx="230" cy="140" r="8" fill="#ef5350"/>
+      <text x="230" y="144" text-anchor="middle" font-size="8" fill="white" font-weight="700">D</text>
+
+      <text x="170" y="240" text-anchor="middle" fill="#ef535080" font-size="10">Wasted exploration in wrong directions</text>
+
+      <!-- Divider -->
+      <line x1="340" y1="20" x2="340" y2="270" stroke="#1e2d3d" stroke-width="1"/>
+
+      <!-- A* side -->
+      <text x="510" y="30" text-anchor="middle" fill="#69f0ae" font-size="13" font-weight="600">A* Algorithm</text>
+      <text x="510" y="46" text-anchor="middle" fill="#7a8fa6" font-size="10">Guided toward destination</text>
+
+      <!-- A* source -->
+      <circle cx="380" cy="140" r="10" fill="#69f0ae"/>
+      <text x="380" y="144" text-anchor="middle" font-size="9" fill="#0d1520" font-weight="700">S</text>
+
+      <!-- A* destination -->
+      <circle cx="640" cy="140" r="8" fill="#4fc3f7"/>
+      <text x="640" y="144" text-anchor="middle" font-size="8" fill="#0d1520" font-weight="700">D</text>
+
+      <!-- A* explored — only toward destination -->
+      <circle cx="420" cy="130" r="5" fill="#69f0ae80"/>
+      <circle cx="460" cy="125" r="5" fill="#69f0ae80"/>
+      <circle cx="500" cy="130" r="5" fill="#69f0ae80"/>
+      <circle cx="540" cy="128" r="5" fill="#69f0ae80"/>
+      <circle cx="580" cy="132" r="5" fill="#69f0ae80"/>
+      <circle cx="440" cy="145" r="4" fill="#69f0ae50"/>
+      <circle cx="480" cy="142" r="4" fill="#69f0ae50"/>
+      <circle cx="520" cy="140" r="4" fill="#69f0ae50"/>
+      <circle cx="560" cy="138" r="4" fill="#69f0ae50"/>
+
+      <!-- Path line -->
+      <path d="M 390 140 Q 510 120 630 140" stroke="#69f0ae" stroke-width="2.5" fill="none"/>
+
+      <!-- Wrong direction barely explored -->
+      <circle cx="390" cy="175" r="3" fill="#3d5066"/>
+      <circle cx="385" cy="105" r="3" fill="#3d5066"/>
+
+      <!-- Heuristic arrow -->
+      <line x1="380" y1="140" x2="635" y2="140" stroke="#fff17640" stroke-width="1" stroke-dasharray="8,5"/>
+      <text x="508" y="178" text-anchor="middle" fill="#fff17680" font-size="9">h(n) = straight-line to D</text>
+      <text x="508" y="191" text-anchor="middle" fill="#fff17660" font-size="9">(guides search direction)</text>
+
+      <text x="510" y="240" text-anchor="middle" fill="#69f0ae80" font-size="10">Only explores nodes toward destination</text>
+    </svg>
+  </div>
+
+  <div class="concept-box">
+    <h3>📊 Step-by-step A* trace (simplified)</h3>
+    <div class="code">
+Start: S, Goal: D
+Open list: [(f=0, node=S)]
+
+<span class="c-muted">Iteration 1:</span>
+  Pick S (lowest f). Neighbors: E1, E2
+  g(E1) = 2hr,  h(E1) = straight-line to D = 5hr  →  f=7
+  g(E2) = 3hr,  h(E2) = straight-line to D = 4hr  →  f=7
+  Open: [E1(f=7), E2(f=7)]
+
+<span class="c-muted">Iteration 2:</span>
+  Pick E1 (tied, take first). Neighbors: E3, E4
+  g(E3) = 2+1=3hr, h(E3) = 3hr  →  f=6  <span class="c-green">← promising!</span>
+  Open: [E3(f=6), E2(f=7), E4(f=8)]
+
+<span class="c-muted">... continues, always picks lowest f ...</span>
+
+<span class="c-green">Result: Optimal path found with minimum exploration</span>
+    </div>
+  </div>
+
+  <div class="highlight green">
+    <strong>Why is A* optimal?</strong> As long as h(n) never overestimates (admissible heuristic), A* guarantees the shortest path. Straight-line distance is always ≤ actual road distance, so it's always admissible.
+  </div>
+
+  <div class="nav-buttons">
+    <button class="nav-btn prev" onclick="goTo(6)">← Prev</button>
+    <button class="nav-btn next" onclick="goTo(8)">Next: Route + ETA →</button>
+  </div>
+</div>
+
+<!-- ═══════════ STEP 8 ═══════════ -->
+<div class="step-panel" id="panel-8">
+  <div class="step-header">
+    <div class="step-number-big" style="background:#0d2a18; color:var(--accent-green);">08</div>
+    <div class="step-title-area">
+      <h2 style="color:var(--accent-green)">Route + ETA Wapas Aata Hai</h2>
+      <p>ROUTE FINDER · ETA COMPUTATION · STATIC + LIVE TRAFFIC</p>
+    </div>
+  </div>
+
+  <div class="concept-box">
+    <h3>📦 Kya return hota hai?</h3>
+    <p>A* ne optimal path nikala. Ab Route Finder isse package karke user ko bhejta hai:</p>
+    <div class="code">
+{
+  <span class="c-blue">"route"</span>: [
+    { <span class="c-green">"instruction"</span>: <span class="c-orange">"Head north on MG Road"</span>, <span class="c-green">"distance_km"</span>: <span class="c-purple">2.1</span> },
+    { <span class="c-green">"instruction"</span>: <span class="c-orange">"Turn left onto NH48"</span>, <span class="c-green">"distance_km"</span>: <span class="c-purple">18.5</span> },
+    <span class="c-muted">// ... more steps</span>
+    { <span class="c-green">"instruction"</span>: <span class="c-orange">"Arrive at Mumbai"</span>, <span class="c-green">"distance_km"</span>: <span class="c-purple">0</span> }
+  ],
+  <span class="c-blue">"total_distance_km"</span>: <span class="c-purple">984</span>,
+  <span class="c-blue">"eta_minutes"</span>: <span class="c-purple">720</span>,   <span class="c-muted">// 12 hours</span>
+  <span class="c-blue">"traffic_impact"</span>: <span class="c-orange">"moderate"</span>,
+  <span class="c-blue">"alternate_routes"</span>: [...]
+}
+    </div>
+  </div>
+
+  <div class="concept-box">
+    <h3>⏱️ ETA kaise calculate hota hai?</h3>
+    <p>ETA sirf distance ÷ speed nahi hai. Teen layers hain:</p>
+    <div class="three-col" style="margin-top:14px;">
+      <div class="highlight blue" style="margin:0;">
+        <strong>Layer 1: Static</strong><br>
+        Historical average speed on each road. Pre-stored in Relational DB.<br><br>
+        <em>"NH48 pe avg 80 km/h"</em>
+      </div>
+      <div class="highlight orange" style="margin:0;">
+        <strong>Layer 2: Pattern</strong><br>
+        Time-of-day patterns. Mon 9am = rush hour.<br><br>
+        <em>"Friday evening → +2 hrs"</em>
+      </div>
+      <div class="highlight green" style="margin:0;">
+        <strong>Layer 3: Live</strong><br>
+        Real-time traffic from GPS pings of other users.<br><br>
+        <em>"Accident on NH48 → +45 min"</em>
+      </div>
+    </div>
+    <div class="highlight yellow" style="margin-top:14px;">
+      <strong>Final ETA</strong> = Base time (static) + Pattern adjustment + Live traffic overlay
+    </div>
+  </div>
+
+  <div class="nav-buttons">
+    <button class="nav-btn prev" onclick="goTo(7)">← Prev</button>
+    <button class="nav-btn next" onclick="goTo(9)">Next: Live Navigation →</button>
+  </div>
+</div>
+
+<!-- ═══════════ STEP 9 ═══════════ -->
+<div class="step-panel" id="panel-9">
+  <div class="step-header">
+    <div class="step-number-big" style="background:#0d1a35; color:var(--accent-blue);">09</div>
+    <div class="step-title-area">
+      <h2 style="color:var(--accent-blue)">Live Navigation Shuru</h2>
+      <p>NAVIGATOR · WEBSOCKET · GPS PING · REAL-TIME TRACKING</p>
+    </div>
+  </div>
+
+  <div class="concept-box">
+    <h3>🔌 WebSocket — Kyun normal HTTP nahi?</h3>
+    <p>Navigation ke time teri location <strong>continuously server ko jaani chahiye</strong> — har ~5 seconds mein. Normal HTTP request-response se ye possible nahi:</p>
+    <ul style="margin-top:10px;">
+      <li>HTTP: Tu request bhejta hai → server response deta hai → connection band. Next ping ke liye phir naya connection.</li>
+      <li>WebSocket: <strong>Ek baar connection open</strong> hota hai, aur <strong>dono taraf data flow</strong> karta rehta hai — jab tak navigation band nahi hoti.</li>
+    </ul>
+    <div class="highlight blue" style="margin-top:12px;">
+      <strong>Analogy:</strong> HTTP = har baar dukaan jaake puchna "koi naya order?" | WebSocket = phone pe connected rehna aur updates milte rehna.
+    </div>
+  </div>
+
+  <div class="diagram">
+    <div class="diagram-title">WEBSOCKET vs HTTP FOR NAVIGATION</div>
+    <svg width="100%" viewBox="0 0 680 240" xmlns="http://www.w3.org/2000/svg">
+      <rect width="680" height="240" fill="#0d1520" rx="8"/>
+
+      <!-- HTTP side -->
+      <text x="170" y="28" text-anchor="middle" fill="#ef5350" font-size="12" font-weight="600">HTTP (wrong approach)</text>
+
+      <rect x="40" y="45" width="70" height="30" rx="5" fill="#131920" stroke="#ef535040"/>
+      <text x="75" y="65" text-anchor="middle" fill="#ef5350" font-size="11">📱 Phone</text>
+
+      <rect x="200" y="45" width="70" height="30" rx="5" fill="#131920" stroke="#ef535040"/>
+      <text x="235" y="65" text-anchor="middle" fill="#ef5350" font-size="11">🖥️ Server</text>
+
+      <!-- HTTP arrows (multiple) -->
+      <line x1="112" y1="58" x2="198" y2="58" stroke="#ef535060" stroke-width="1.5"/>
+      <polygon points="196,55 202,58 196,61" fill="#ef535060"/>
+      <line x1="198" y1="68" x2="112" y2="68" stroke="#ef535060" stroke-width="1.5"/>
+
+      <line x1="112" y1="90" x2="198" y2="90" stroke="#ef535040" stroke-width="1.5"/>
+      <polygon points="196,87 202,90 196,93" fill="#ef535040"/>
+      <line x1="198" y1="100" x2="112" y2="100" stroke="#ef535040" stroke-width="1.5"/>
+
+      <line x1="112" y1="122" x2="198" y2="122" stroke="#ef535030" stroke-width="1.5"/>
+      <polygon points="196,119 202,122 196,125" fill="#ef535030"/>
+      <line x1="198" y1="132" x2="112" y2="132" stroke="#ef535030" stroke-width="1.5"/>
+
+      <text x="155" y="160" text-anchor="middle" fill="#ef535060" font-size="10">New connection every 5s</text>
+      <text x="155" y="174" text-anchor="middle" fill="#ef535060" font-size="10">Wasteful overhead</text>
+
+      <!-- Divider -->
+      <line x1="340" y1="20" x2="340" y2="220" stroke="#1e2d3d" stroke-width="1"/>
+
+      <!-- WebSocket side -->
+      <text x="510" y="28" text-anchor="middle" fill="#69f0ae" font-size="12" font-weight="600">WebSocket (correct)</text>
+
+      <rect x="380" y="45" width="70" height="30" rx="5" fill="#131920" stroke="#69f0ae40"/>
+      <text x="415" y="65" text-anchor="middle" fill="#69f0ae" font-size="11">📱 Phone</text>
+
+      <rect x="540" y="45" width="70" height="30" rx="5" fill="#131920" stroke="#69f0ae40"/>
+      <text x="575" y="65" text-anchor="middle" fill="#69f0ae" font-size="11">🖥️ Server</text>
+
+      <!-- One persistent connection -->
+      <rect x="452" y="50" width="86" height="20" rx="4" fill="#0d2a18" stroke="#69f0ae40"/>
+      <text x="495" y="64" text-anchor="middle" fill="#69f0ae" font-size="9">Persistent Channel</text>
+
+      <!-- Data flowing both ways -->
+      <line x1="415" y1="90" x2="540" y2="100" stroke="#69f0ae80" stroke-width="1.5"/>
+      <polygon points="538,97 544,100 538,103" fill="#69f0ae80"/>
+      <text x="480" y="90" fill="#69f0ae60" font-size="9">location ping</text>
+
+      <line x1="540" y1="118" x2="415" y2="128" stroke="#4fc3f780" stroke-width="1.5"/>
+      <polygon points="417,125 411,128 417,131" fill="#4fc3f780"/>
+      <text x="480" y="130" fill="#4fc3f760" font-size="9">turn direction</text>
+
+      <line x1="415" y1="145" x2="540" y2="155" stroke="#69f0ae50" stroke-width="1.5"/>
+      <polygon points="538,152 544,155 538,158" fill="#69f0ae50"/>
+
+      <line x1="540" y1="173" x2="415" y2="183" stroke="#4fc3f750" stroke-width="1.5"/>
+      <polygon points="417,180 411,183 417,186" fill="#4fc3f750"/>
+
+      <text x="510" y="210" text-anchor="middle" fill="#69f0ae60" font-size="10">Single connection, continuous bidirectional flow</text>
+    </svg>
+  </div>
+
+  <div class="concept-box">
+    <h3>📍 Navigator kya track karta hai?</h3>
+    <ul>
+      <li>Teri current position vs expected position on route</li>
+      <li>Upcoming turn ka instruction (200m mein left turn)</li>
+      <li>Live ETA update as traffic changes</li>
+      <li>Kya tu route pe hai ya nahi — <strong>deviation detection</strong></li>
+    </ul>
+  </div>
+
+  <div class="nav-buttons">
+    <button class="nav-btn prev" onclick="goTo(8)">← Prev</button>
+    <button class="nav-btn next" onclick="goTo(10)">Next: Re-Routing →</button>
+  </div>
+</div>
+
+<!-- ═══════════ STEP 10 ═══════════ -->
+<div class="step-panel" id="panel-10">
+  <div class="step-header">
+    <div class="step-number-big" style="background:#1a0d2a; color:var(--accent-purple);">10</div>
+    <div class="step-title-area">
+      <h2 style="color:var(--accent-purple)">Route Se Bhatka → Re-Route</h2>
+      <p>NAVIGATOR · KAFKA EVENT · AREA SEARCH · NEW ROUTE</p>
+    </div>
+  </div>
+
+  <div class="concept-box">
+    <h3>🔄 Deviation detect kaise hota hai?</h3>
+    <p>Navigator har GPS ping ke saath check karta hai: <strong>"Kya current location expected route ke andar hai?"</strong></p>
+    <p style="margin-top:10px;">Har route ke around ek <strong>corridor (geofence)</strong> hoti hai — kuch meters wide. Agar teri location is corridor ke bahar jaati hai → deviation detected.</p>
+  </div>
+
+  <div class="diagram">
+    <div class="diagram-title">RE-ROUTING FLOW VIA KAFKA</div>
+    <svg width="100%" viewBox="0 0 680 260" xmlns="http://www.w3.org/2000/svg">
+      <rect width="680" height="260" fill="#0d1520" rx="8"/>
+
+      <!-- Step boxes -->
+      <rect x="20" y="100" width="100" height="60" rx="7" fill="#1a0d2a" stroke="#ce93d850"/>
+      <text x="70" y="126" text-anchor="middle" fill="#ce93d8" font-size="10" font-weight="600">Navigator</text>
+      <text x="70" y="142" text-anchor="middle" fill="#7a8fa6" font-size="9">Detects deviation</text>
+      <text x="70" y="155" text-anchor="middle" fill="#7a8fa6" font-size="9">from corridor</text>
+
+      <rect x="150" y="100" width="110" height="60" rx="7" fill="#2a250d" stroke="#fff17650"/>
+      <text x="205" y="126" text-anchor="middle" fill="#fff176" font-size="10" font-weight="600">Kafka</text>
+      <text x="205" y="142" text-anchor="middle" fill="#7a8fa6" font-size="9">Publish event:</text>
+      <text x="205" y="155" text-anchor="middle" fill="#7a8fa6" font-size="9">"user_deviated"</text>
+
+      <rect x="290" y="100" width="120" height="60" rx="7" fill="#0d1a35" stroke="#4fc3f750"/>
+      <text x="350" y="126" text-anchor="middle" fill="#4fc3f7" font-size="10" font-weight="600">Area Search</text>
+      <text x="350" y="142" text-anchor="middle" fill="#7a8fa6" font-size="9">Subscribe to event</text>
+      <text x="350" y="155" text-anchor="middle" fill="#7a8fa6" font-size="9">→ new routing</text>
+
+      <rect x="440" y="100" width="110" height="60" rx="7" fill="#2a1a0d" stroke="#ffb74d50"/>
+      <text x="495" y="126" text-anchor="middle" fill="#ffb74d" font-size="10" font-weight="600">Graph Processing</text>
+      <text x="495" y="142" text-anchor="middle" fill="#7a8fa6" font-size="9">A* from current</text>
+      <text x="495" y="155" text-anchor="middle" fill="#7a8fa6" font-size="9">location</text>
+
+      <rect x="580" y="100" width="85" height="60" rx="7" fill="#0d2a18" stroke="#69f0ae50"/>
+      <text x="622" y="126" text-anchor="middle" fill="#69f0ae" font-size="10" font-weight="600">New Route</text>
+      <text x="622" y="142" text-anchor="middle" fill="#7a8fa6" font-size="9">Sent to user</text>
+      <text x="622" y="155" text-anchor="middle" fill="#7a8fa6" font-size="9">via WebSocket</text>
+
+      <!-- Arrows -->
+      <line x1="120" y1="130" x2="148" y2="130" stroke="#fff17660" stroke-width="1.5"/>
+      <polygon points="146,127 152,130 146,133" fill="#fff17660"/>
+      <line x1="260" y1="130" x2="288" y2="130" stroke="#4fc3f760" stroke-width="1.5"/>
+      <polygon points="286,127 292,130 286,133" fill="#4fc3f760"/>
+      <line x1="410" y1="130" x2="438" y2="130" stroke="#ffb74d60" stroke-width="1.5"/>
+      <polygon points="436,127 442,130 436,133" fill="#ffb74d60"/>
+      <line x1="550" y1="130" x2="578" y2="130" stroke="#69f0ae60" stroke-width="1.5"/>
+      <polygon points="576,127 582,130 576,133" fill="#69f0ae60"/>
+
+      <!-- Kafka event detail -->
+      <rect x="150" y="185" width="240" height="55" rx="6" fill="#131920" stroke="#fff17630"/>
+      <text x="165" y="205" fill="#fff176" font-size="10" font-weight="600">Kafka Event Payload:</text>
+      <text x="165" y="222" fill="#7a8fa6" font-size="10" font-family="JetBrains Mono">{ userId: "u_123",</text>
+      <text x="165" y="236" fill="#7a8fa6" font-size="10" font-family="JetBrains Mono">  currentLat: 18.52, currentLng: 73.85 }</text>
+
+      <!-- Why Kafka box -->
+      <rect x="420" y="185" width="240" height="55" rx="6" fill="#0d1a35" stroke="#4fc3f730"/>
+      <text x="435" y="205" fill="#4fc3f7" font-size="10" font-weight="600">Kyun Kafka?</text>
+      <text x="435" y="222" fill="#7a8fa6" font-size="10">Navigator ka kaam sirf detect karna hai.</text>
+      <text x="435" y="236" fill="#7a8fa6" font-size="10">Re-routing Area Search ka kaam — loose coupling!</text>
+    </svg>
+  </div>
+
+  <div class="highlight purple">
+    <strong>Loose Coupling — Tu ye already jaanta hai!</strong> Teri trading system mein Order Service Kafka pe event publish karta hai, Payment Service consume karta hai. Exactly same pattern. Navigator = Order Service, Area Search = Payment Service.
+  </div>
+
+  <div class="concept-box">
+    <h3>✅ Full Flow Completed — Ek line mein</h3>
+    <div class="code">
+<span class="c-green">User types "Mumbai"</span>
+  → <span class="c-purple">Distributed Search</span> resolves to lat/lng
+  → <span class="c-blue">Location Finder</span> gets current location (GPS/WiFi/Cell)
+  → <span class="c-orange">Haversine</span> computes aerial distance → bounding box
+  → <span class="c-blue">Area Search</span> identifies relevant segments
+  → <span class="c-orange">KV Store</span> maps segmentID → serverID (O(1))
+  → <span class="c-purple">Segment Servers</span> provide exit-point graph
+  → <span class="c-orange">A* Algorithm</span> finds optimal path on exit-point graph
+  → <span class="c-green">Route Finder</span> packages path + ETA (static + pattern + live)
+  → <span class="c-blue">Navigator</span> tracks via WebSocket every 5s
+  → Deviation? → <span class="c-purple">Kafka event</span> → re-routing from current location
+    </div>
+  </div>
+
+  <div class="nav-buttons">
+    <button class="nav-btn prev" onclick="goTo(9)">← Prev</button>
+    <button class="nav-btn next" disabled>🎉 Flow Complete!</button>
+  </div>
+</div>
+
+</div><!-- end content -->
+</div><!-- end main -->
+
+<script>
+let current = 1;
+const total = 10;
+
+function goTo(n) {
+  // Hide all panels
+  document.querySelectorAll('.step-panel').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.step-btn').forEach(b => {
+    b.classList.remove('active');
+    if (parseInt(b.getAttribute('onclick').match(/\d+/)[0]) < n) {
+      b.classList.add('done');
+    } else {
+      b.classList.remove('done');
+    }
+  });
+
+  // Show target
+  document.getElementById('panel-' + n).classList.add('active');
+  document.querySelectorAll('.step-btn')[n-1].classList.add('active');
+  document.querySelectorAll('.step-btn')[n-1].classList.remove('done');
+
+  current = n;
+
+  // Update step num colors
+  document.querySelectorAll('.step-btn').forEach((b, i) => {
+    const num = b.querySelector('.step-num');
+    if (i + 1 < n) {
+      num.style.background = '#69f0ae20';
+      num.style.color = '#69f0ae';
+      num.style.borderColor = '#69f0ae40';
+    } else if (i + 1 === n) {
+      num.style.background = '#4fc3f7';
+      num.style.color = '#0a0e14';
+      num.style.borderColor = '#4fc3f7';
+    } else {
+      num.style.background = 'var(--surface)';
+      num.style.color = 'var(--text-muted)';
+      num.style.borderColor = 'var(--border)';
+    }
+  });
+
+  // Scroll content to top
+  document.querySelector('.content').scrollTop = 0;
+}
+</script>
+</body>
+</html>
